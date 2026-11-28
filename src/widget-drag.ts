@@ -2,6 +2,21 @@ import { Notice } from "obsidian";
 
 type Position = { left: number; top: number };
 
+/**
+ * Points the radial fan toward the side with more room:
+ * - opens-left: fan opens leftward when the widget is on the right half
+ * - opens-up / opens-down: tilts the fan away from the top or bottom edge
+ */
+export function updateOpenSide(widget: HTMLElement): void {
+    const rect = widget.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const edge = 200;
+    widget.classList.toggle("opens-left", centerX > window.innerWidth / 2);
+    widget.classList.toggle("opens-up", centerY > window.innerHeight - edge);
+    widget.classList.toggle("opens-down", centerY < edge);
+}
+
 export class WidgetDragController {
     private drag?: {
         pointerId: number;
@@ -22,6 +37,7 @@ export class WidgetDragController {
         document.addEventListener("pointermove", this.move);
         document.addEventListener("pointerup", this.finish);
         document.addEventListener("pointercancel", this.finish);
+        window.addEventListener("resize", this.clamp);
     }
 
     dispose(): void {
@@ -29,6 +45,7 @@ export class WidgetDragController {
         document.removeEventListener("pointermove", this.move);
         document.removeEventListener("pointerup", this.finish);
         document.removeEventListener("pointercancel", this.finish);
+        window.removeEventListener("resize", this.clamp);
     }
 
     shouldIgnoreClick(): boolean {
@@ -36,6 +53,14 @@ export class WidgetDragController {
         this.ignoreNextClick = false;
         return true;
     }
+
+    /** Keeps a dragged/saved position on screen. Default CSS placement needs no clamping. */
+    clamp = (): void => {
+        if (!this.widget.style.left || !this.widget.style.top) return;
+        const bounds = this.widget.getBoundingClientRect();
+        this.applyPosition(bounds.left, bounds.top);
+        updateOpenSide(this.widget);
+    };
 
     private start = (event: PointerEvent): void => {
         if (event.button !== 0) return;
@@ -59,8 +84,10 @@ export class WidgetDragController {
         const top = drag.initialTop + event.clientY - drag.startY;
         if (!drag.moved && Math.hypot(left - drag.initialLeft, top - drag.initialTop) < 4) return;
 
+        if (!drag.moved) this.widget.classList.add("is-dragging");
         drag.moved = true;
         this.applyPosition(left, top);
+        updateOpenSide(this.widget);
         event.preventDefault();
     };
 
@@ -68,6 +95,7 @@ export class WidgetDragController {
         const drag = this.drag;
         if (!drag || drag.pointerId !== event.pointerId) return;
         this.drag = undefined;
+        this.widget.classList.remove("is-dragging");
         if (!drag.moved) return;
 
         const bounds = this.widget.getBoundingClientRect();

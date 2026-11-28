@@ -23,22 +23,41 @@ __export(main_exports, {
   default: () => KodannThemeWidget
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
+
+// src/appearance-widget.ts
+var import_obsidian4 = require("obsidian");
 
 // src/obsidian-extensions.ts
 var import_obsidian = require("obsidian");
 
-// src/appearance-widget.ts
+// src/floating-widget.ts
 var import_obsidian3 = require("obsidian");
 
 // src/widget-drag.ts
 var import_obsidian2 = require("obsidian");
+function updateOpenSide(widget) {
+  const rect = widget.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  const edge = 200;
+  widget.classList.toggle("opens-left", centerX > window.innerWidth / 2);
+  widget.classList.toggle("opens-up", centerY > window.innerHeight - edge);
+  widget.classList.toggle("opens-down", centerY < edge);
+}
 var WidgetDragController = class {
   constructor(widget, handle, savePosition) {
     this.widget = widget;
     this.handle = handle;
     this.savePosition = savePosition;
     this.ignoreNextClick = false;
+    /** Keeps a dragged/saved position on screen. Default CSS placement needs no clamping. */
+    this.clamp = () => {
+      if (!this.widget.style.left || !this.widget.style.top) return;
+      const bounds = this.widget.getBoundingClientRect();
+      this.applyPosition(bounds.left, bounds.top);
+      updateOpenSide(this.widget);
+    };
     this.start = (event) => {
       if (event.button !== 0) return;
       const bounds = this.widget.getBoundingClientRect();
@@ -58,14 +77,17 @@ var WidgetDragController = class {
       const left = drag.initialLeft + event.clientX - drag.startX;
       const top = drag.initialTop + event.clientY - drag.startY;
       if (!drag.moved && Math.hypot(left - drag.initialLeft, top - drag.initialTop) < 4) return;
+      if (!drag.moved) this.widget.classList.add("is-dragging");
       drag.moved = true;
       this.applyPosition(left, top);
+      updateOpenSide(this.widget);
       event.preventDefault();
     };
     this.finish = (event) => {
       const drag = this.drag;
       if (!drag || drag.pointerId !== event.pointerId) return;
       this.drag = void 0;
+      this.widget.classList.remove("is-dragging");
       if (!drag.moved) return;
       const bounds = this.widget.getBoundingClientRect();
       this.ignoreNextClick = true;
@@ -81,12 +103,14 @@ var WidgetDragController = class {
     document.addEventListener("pointermove", this.move);
     document.addEventListener("pointerup", this.finish);
     document.addEventListener("pointercancel", this.finish);
+    window.addEventListener("resize", this.clamp);
   }
   dispose() {
     this.handle.removeEventListener("pointerdown", this.start);
     document.removeEventListener("pointermove", this.move);
     document.removeEventListener("pointerup", this.finish);
     document.removeEventListener("pointercancel", this.finish);
+    window.removeEventListener("resize", this.clamp);
   }
   shouldIgnoreClick() {
     if (!this.ignoreNextClick) return false;
@@ -103,92 +127,180 @@ var WidgetDragController = class {
   }
 };
 
-// src/appearance-widget.ts
-var AppearanceWidget = class {
-  constructor(app, position, savePosition) {
-    this.app = app;
+// src/floating-widget.ts
+var FloatingWidget = class {
+  constructor(options, savePosition) {
+    this.options = options;
+    this.savePosition = savePosition;
     this.isOpen = false;
     this.handleOutsideClick = (event) => {
       if (this.isOpen && event.target instanceof Node && !this.element.contains(event.target)) {
-        this.isOpen = false;
-        this.update();
+        this.setOpen(false);
       }
     };
+    this.handleKeydown = (event) => {
+      if (this.isOpen && event.key === "Escape") {
+        this.setOpen(false);
+        this.toggleButton.focus();
+      }
+    };
+    const { name } = options;
     this.element = document.createElement("div");
-    this.element.className = "kodann-theme-widget";
+    this.element.className = `kodann-theme-widget kodann-${name}-widget`;
     this.panel = document.createElement("div");
-    this.panel.className = "kodann-theme-widget-panel";
+    this.panel.className = `kodann-theme-widget-panel kodann-${name}-widget-panel`;
     this.toggleButton = document.createElement("button");
-    this.toggleButton.className = "kodann-theme-widget-toggle";
+    this.toggleButton.className = `kodann-theme-widget-toggle kodann-${name}-widget-toggle`;
     this.toggleButton.type = "button";
-    this.toggleButton.textContent = "\u25D0";
-    this.toggleButton.title = "Drag to move; click to open";
-    this.toggleButton.setAttribute("aria-label", "Open appearance controls");
-    const picker = document.createElement("div");
-    picker.className = "kodann-theme-widget-theme-picker";
-    picker.title = "Choose Obsidian theme";
-    const pickerIcon = document.createElement("span");
-    pickerIcon.textContent = "\u25C9";
-    pickerIcon.setAttribute("aria-hidden", "true");
-    this.themeSelect = document.createElement("select");
-    this.themeSelect.className = "kodann-theme-widget-theme";
-    this.themeSelect.setAttribute("aria-label", "Choose Obsidian theme");
-    this.themeSelect.addEventListener("change", () => void this.setTheme(this.themeSelect.value));
-    picker.append(pickerIcon, this.themeSelect);
-    this.modeButton = this.createAction(
-      "\u263C",
-      "Switch appearance mode",
-      () => this.toggleMode()
+    this.toggleButton.setAttribute("aria-expanded", "false");
+    (0, import_obsidian3.setIcon)(this.toggleButton, options.icon);
+    this.setLabel(this.toggleButton, options.openLabel);
+  }
+  /** Call at the end of the subclass constructor, after filling this.panel. */
+  mount(position) {
+    Array.from(this.panel.children).forEach(
+      (child, i) => child.style.setProperty("--i", String(i))
     );
-    this.modeButton.classList.add("kodann-theme-widget-mode");
-    const styleSettingsButton = this.createAction(
-      "\u2699",
-      "Open Style Settings",
-      () => this.openStyleSettings()
-    );
-    styleSettingsButton.classList.add("kodann-theme-widget-style-settings");
-    this.panel.append(this.modeButton, picker, styleSettingsButton);
+    this.element.style.setProperty("--n", String(this.panel.children.length));
     this.element.append(this.panel, this.toggleButton);
     document.body.append(this.element);
-    this.drag = new WidgetDragController(this.element, this.toggleButton, savePosition);
+    this.drag = new WidgetDragController(this.element, this.toggleButton, this.savePosition);
     this.toggleButton.addEventListener("click", (event) => {
-      if (this.drag.shouldIgnoreClick()) {
+      var _a;
+      if ((_a = this.drag) == null ? void 0 : _a.shouldIgnoreClick()) {
         event.preventDefault();
         return;
       }
-      this.isOpen = !this.isOpen;
-      this.update();
+      this.setOpen(!this.isOpen);
     });
     document.addEventListener("click", this.handleOutsideClick);
-    if (position) this.setPosition(position);
+    document.addEventListener("keydown", this.handleKeydown);
+    if (position) {
+      this.setPosition(position);
+      this.drag.clamp();
+    }
+    updateOpenSide(this.element);
     this.update();
   }
   remove() {
+    var _a;
     document.removeEventListener("click", this.handleOutsideClick);
-    this.drag.dispose();
+    document.removeEventListener("keydown", this.handleKeydown);
+    (_a = this.drag) == null ? void 0 : _a.dispose();
     this.element.remove();
   }
   resetPosition() {
-    this.element.style.removeProperty("left");
-    this.element.style.removeProperty("top");
-    this.element.style.removeProperty("right");
-    this.element.style.removeProperty("bottom");
+    for (const side of ["left", "top", "right", "bottom"]) {
+      this.element.style.removeProperty(side);
+    }
+    updateOpenSide(this.element);
+  }
+  setOpen(open) {
+    this.isOpen = open;
+    this.update();
   }
   createAction(icon, label, action) {
     const button = document.createElement("button");
-    button.className = "kodann-theme-widget-action";
+    button.className = `kodann-theme-widget-action kodann-${this.options.name}-widget-action`;
     button.type = "button";
-    button.textContent = icon;
-    button.title = label;
-    button.setAttribute("aria-label", label);
+    (0, import_obsidian3.setIcon)(button, icon);
+    this.setLabel(button, label);
     button.addEventListener("click", action);
     return button;
+  }
+  /**
+   * Labels an element for the hover caption (data-label) and for screen readers
+   * (hidden text). Deliberately avoids aria-label and title, because Obsidian and
+   * the browser turn those into extra tooltips.
+   * Call again after setIcon(), which clears the element's children.
+   */
+  setLabel(el, label) {
+    el.dataset.label = label;
+    let hidden = el.querySelector(":scope > .kodann-sr-only");
+    if (!hidden) {
+      hidden = document.createElement("span");
+      hidden.className = "kodann-sr-only";
+      el.append(hidden);
+    }
+    hidden.textContent = label;
+  }
+  /** Subclasses can refresh their own state whenever the widget updates. */
+  onUpdate() {
+  }
+  update() {
+    if (this.isOpen) updateOpenSide(this.element);
+    this.element.classList.toggle("is-open", this.isOpen);
+    this.toggleButton.setAttribute("aria-expanded", String(this.isOpen));
+    this.setLabel(
+      this.toggleButton,
+      this.isOpen ? this.options.closeLabel : this.options.openLabel
+    );
+    this.onUpdate();
   }
   setPosition(position) {
     this.element.style.left = `${position.left}px`;
     this.element.style.top = `${position.top}px`;
     this.element.style.right = "auto";
     this.element.style.bottom = "auto";
+  }
+};
+
+// src/appearance-widget.ts
+var AppearanceWidget = class extends FloatingWidget {
+  constructor(app, position, savePosition) {
+    super(
+      {
+        name: "appearance",
+        icon: "palette",
+        openLabel: "Open appearance controls",
+        closeLabel: "Close appearance controls"
+      },
+      savePosition
+    );
+    this.app = app;
+    this.modeButton = this.createAction(
+      "sun",
+      "Switch appearance mode",
+      () => this.toggleMode()
+    );
+    this.modeButton.classList.add("kodann-theme-widget-mode");
+    const picker = document.createElement("div");
+    this.picker = picker;
+    picker.className = "kodann-theme-widget-theme-picker";
+    const pickerIcon = document.createElement("span");
+    pickerIcon.className = "kodann-theme-widget-picker-icon";
+    pickerIcon.setAttribute("aria-hidden", "true");
+    (0, import_obsidian4.setIcon)(pickerIcon, "swatch-book");
+    this.themeSelect = document.createElement("select");
+    this.themeSelect.className = "kodann-theme-widget-theme";
+    this.themeSelect.addEventListener("change", () => void this.setTheme(this.themeSelect.value));
+    picker.append(pickerIcon, this.themeSelect);
+    this.setLabel(picker, "Choose theme");
+    const pickerLabel = picker.querySelector(":scope > .kodann-sr-only");
+    if (pickerLabel) {
+      pickerLabel.id = "kodann-theme-select-label";
+      this.themeSelect.setAttribute("aria-labelledby", pickerLabel.id);
+    }
+    const styleSettingsButton = this.createAction(
+      "settings-2",
+      "Open Style Settings",
+      () => this.openStyleSettings()
+    );
+    styleSettingsButton.classList.add("kodann-theme-widget-style-settings");
+    this.panel.append(this.modeButton, picker, styleSettingsButton);
+    this.mount(position);
+  }
+  onUpdate() {
+    this.refreshThemes();
+    const isDark = document.body.classList.contains("theme-dark");
+    const label = isDark ? "Switch to light mode" : "Switch to dark mode";
+    const icon = isDark ? "sun" : "moon";
+    if (icon !== this.modeIcon) {
+      this.modeButton.querySelectorAll("svg").forEach((svg) => svg.remove());
+      (0, import_obsidian4.setIcon)(this.modeButton, icon);
+      this.modeIcon = icon;
+    }
+    this.setLabel(this.modeButton, label);
   }
   themes() {
     const installed = this.app.customCss.themes;
@@ -213,7 +325,7 @@ var AppearanceWidget = class {
       this.themeSelect.append(option);
     }
     this.themeSelect.value = active;
-    this.themeSelect.title = active || "Obsidian (default)";
+    this.setLabel(this.picker, `Theme: ${active || "Obsidian (default)"}`);
   }
   async setTheme(name) {
     this.themeSelect.disabled = true;
@@ -222,7 +334,7 @@ var AppearanceWidget = class {
       this.selectedTheme = name;
     } catch (error) {
       console.error("Failed to switch Obsidian theme.", error);
-      new import_obsidian3.Notice("Could not switch theme.");
+      new import_obsidian4.Notice("Could not switch theme.");
     } finally {
       this.themeSelect.disabled = false;
       this.update();
@@ -235,49 +347,32 @@ var AppearanceWidget = class {
   toggleMode() {
     const success = this.app.commands.executeCommandById("theme:toggle-light-dark") || this.app.commands.executeCommandById("app:toggle-light-dark");
     if (!success) {
-      new import_obsidian3.Notice("Could not switch appearance mode.");
+      new import_obsidian4.Notice("Could not switch appearance mode.");
       return;
     }
-    window.setTimeout(() => this.update(), 100);
-  }
-  update() {
-    this.panel.hidden = !this.isOpen;
-    this.toggleButton.setAttribute(
-      "aria-label",
-      this.isOpen ? "Close appearance controls" : "Open appearance controls"
-    );
-    this.refreshThemes();
-    const isDark = document.body.classList.contains("theme-dark");
-    const label = isDark ? "Switch to light mode" : "Switch to dark mode";
-    this.modeButton.textContent = isDark ? "\u263C" : "\u263E";
-    this.modeButton.title = label;
-    this.modeButton.setAttribute("aria-label", label);
+    this.modeButton.classList.remove("is-spinning");
+    void this.modeButton.offsetWidth;
+    this.modeButton.classList.add("is-spinning");
+    window.setTimeout(() => {
+      this.update();
+    }, 100);
   }
 };
 
 // src/utility-widget.ts
-var import_obsidian4 = require("obsidian");
-var UtilityWidget = class {
+var import_obsidian5 = require("obsidian");
+var UtilityWidget = class extends FloatingWidget {
   constructor(app, position, savePosition) {
+    super(
+      {
+        name: "utility",
+        icon: "plus",
+        openLabel: "Open Obsidian shortcuts",
+        closeLabel: "Close Obsidian shortcuts"
+      },
+      savePosition
+    );
     this.app = app;
-    this.isOpen = false;
-    this.handleOutsideClick = (event) => {
-      if (this.isOpen && event.target instanceof Node && !this.element.contains(event.target)) {
-        this.isOpen = false;
-        this.update();
-      }
-    };
-    this.element = document.createElement("div");
-    this.element.className = "kodann-theme-widget kodann-utility-widget";
-    this.panel = document.createElement("div");
-    this.panel.className = "kodann-theme-widget-panel kodann-utility-widget-panel";
-    this.panel.hidden = true;
-    this.toggleButton = document.createElement("button");
-    this.toggleButton.className = "kodann-theme-widget-toggle kodann-utility-widget-toggle";
-    this.toggleButton.type = "button";
-    this.toggleButton.title = "Drag to move; click to show shortcuts";
-    this.toggleButton.setAttribute("aria-label", "Open Obsidian shortcuts");
-    (0, import_obsidian4.setIcon)(this.toggleButton, "plus");
     this.panel.append(
       this.createAction(
         "file-plus",
@@ -291,7 +386,7 @@ var UtilityWidget = class {
       ),
       this.createAction("focus", "Open local graph for current note", () => {
         if (!this.app.workspace.getActiveFile()) {
-          new import_obsidian4.Notice("Open a note first to view its local graph.");
+          new import_obsidian5.Notice("Open a note first to view its local graph.");
           return;
         }
         this.runCommand("graph:open-local", "Could not open the local graph.");
@@ -312,75 +407,26 @@ var UtilityWidget = class {
         () => this.runCommand("command-palette:open", "Could not open the command palette.")
       )
     );
-    this.element.append(this.panel, this.toggleButton);
-    document.body.append(this.element);
-    this.drag = new WidgetDragController(this.element, this.toggleButton, savePosition);
-    this.toggleButton.addEventListener("click", (event) => {
-      if (this.drag.shouldIgnoreClick()) {
-        event.preventDefault();
-        return;
-      }
-      this.isOpen = !this.isOpen;
-      this.update();
-    });
-    document.addEventListener("click", this.handleOutsideClick);
-    if (position) this.setPosition(position);
-  }
-  remove() {
-    document.removeEventListener("click", this.handleOutsideClick);
-    this.drag.dispose();
-    this.element.remove();
-  }
-  resetPosition() {
-    this.element.style.removeProperty("left");
-    this.element.style.removeProperty("top");
-    this.element.style.removeProperty("right");
-    this.element.style.removeProperty("bottom");
-  }
-  createAction(icon, label, action) {
-    const button = document.createElement("button");
-    button.className = "kodann-theme-widget-action kodann-utility-widget-action";
-    button.type = "button";
-    button.title = label;
-    button.setAttribute("aria-label", label);
-    (0, import_obsidian4.setIcon)(button, icon);
-    button.addEventListener("click", action);
-    return button;
-  }
-  setPosition(position) {
-    this.element.style.left = `${position.left}px`;
-    this.element.style.top = `${position.top}px`;
-    this.element.style.right = "auto";
-    this.element.style.bottom = "auto";
+    this.mount(position);
   }
   runCommand(commandId, failureMessage) {
     if (!this.app.commands.executeCommandById(commandId)) {
-      new import_obsidian4.Notice(failureMessage);
+      new import_obsidian5.Notice(failureMessage);
       return;
     }
-    this.isOpen = false;
-    this.update();
-  }
-  update() {
-    this.panel.hidden = !this.isOpen;
-    this.toggleButton.setAttribute(
-      "aria-label",
-      this.isOpen ? "Close Obsidian shortcuts" : "Open Obsidian shortcuts"
-    );
-    this.toggleButton.title = this.isOpen ? "Close shortcuts" : "Open shortcuts";
-    (0, import_obsidian4.setIcon)(this.toggleButton, this.isOpen ? "x" : "plus");
+    this.setOpen(false);
   }
 };
 
 // src/settings.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var DEFAULT_SETTINGS = {
   widgetEnabled: true,
   widgetPosition: null,
   utilityWidgetEnabled: true,
   utilityWidgetPosition: null
 };
-var KodannThemeWidgetSettingTab = class extends import_obsidian5.PluginSettingTab {
+var KodannThemeWidgetSettingTab = class extends import_obsidian6.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -388,26 +434,26 @@ var KodannThemeWidgetSettingTab = class extends import_obsidian5.PluginSettingTa
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    new import_obsidian5.Setting(containerEl).setName("Enable floating widget").setDesc("Show or hide the floating appearance controls.").addToggle(
+    new import_obsidian6.Setting(containerEl).setName("Enable floating widget").setDesc("Show or hide the floating appearance controls.").addToggle(
       (toggle) => toggle.setValue(this.plugin.settings.widgetEnabled).onChange(async (enabled) => {
         const previousValue = this.plugin.settings.widgetEnabled;
         try {
           await this.plugin.setWidgetEnabled(enabled);
         } catch (error) {
           console.error("Failed to save widget setting.", error);
-          new import_obsidian5.Notice("Could not save widget setting.");
+          new import_obsidian6.Notice("Could not save widget setting.");
           toggle.setValue(previousValue);
         }
       })
     );
-    new import_obsidian5.Setting(containerEl).setName("Enable utility widget").setDesc("Show shortcuts for notes, graph views, search, and navigation.").addToggle(
+    new import_obsidian6.Setting(containerEl).setName("Enable utility widget").setDesc("Show shortcuts for notes, graph views, search, and navigation.").addToggle(
       (toggle) => toggle.setValue(this.plugin.settings.utilityWidgetEnabled).onChange(async (enabled) => {
         const previousValue = this.plugin.settings.utilityWidgetEnabled;
         try {
           await this.plugin.setUtilityWidgetEnabled(enabled);
         } catch (error) {
           console.error("Failed to save utility widget setting.", error);
-          new import_obsidian5.Notice("Could not save utility widget setting.");
+          new import_obsidian6.Notice("Could not save utility widget setting.");
           toggle.setValue(previousValue);
         }
       })
@@ -416,7 +462,7 @@ var KodannThemeWidgetSettingTab = class extends import_obsidian5.PluginSettingTa
 };
 
 // src/main.ts
-var KodannThemeWidget = class extends import_obsidian6.Plugin {
+var KodannThemeWidget = class extends import_obsidian7.Plugin {
   constructor() {
     super(...arguments);
     this.layoutReady = false;
@@ -430,7 +476,7 @@ var KodannThemeWidget = class extends import_obsidian6.Plugin {
       callback: () => void this.resetWidgetPositions()
     });
     this.addRibbonIcon(
-      "layout-dashboard",
+      "rotate-ccw",
       "Reset widget positions",
       () => void this.resetWidgetPositions()
     );
@@ -476,12 +522,12 @@ var KodannThemeWidget = class extends import_obsidian6.Plugin {
       this.settings.widgetPosition = previousAppearancePosition;
       this.settings.utilityWidgetPosition = previousUtilityPosition;
       console.error("Failed to reset widget positions.", error);
-      new import_obsidian6.Notice("Could not reset widget positions.");
+      new import_obsidian7.Notice("Could not reset widget positions.");
       return;
     }
     (_a = this.appearanceWidget) == null ? void 0 : _a.resetPosition();
     (_b = this.utilityWidget) == null ? void 0 : _b.resetPosition();
-    new import_obsidian6.Notice("Widget positions reset.");
+    new import_obsidian7.Notice("Widget positions reset.");
   }
   async updateSetting(key, value) {
     const previousValue = this.settings[key];
